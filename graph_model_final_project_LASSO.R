@@ -365,3 +365,55 @@ print(hub_genes_stable)
 
 
 
+
+
+
+
+model_distribution <- function(expression, Y, genes) {
+  
+  expression1 <- expression[Y == 1, genes, drop = FALSE]
+  expression0 <- expression[Y == 0, genes, drop = FALSE]
+  
+  return(list(genes = genes, mean1 = colMeans(expression1),
+              mean0 = colMeans(expression0), 
+              sigma1 = cov(expression1) + ridge * diag(length(genes)),
+              sigma0 = cov(expression0) + ridge * diag(length(genes))))
+}
+
+calculate_ratio <- function(expression, model) {
+  
+  expression <- expression[, model$genes, drop = FALSE]
+  
+  loglik1 <- dmvnorm(expression, mean = model$mean1, 
+                     sigma = model$sigma1, log = TRUE)
+  loglik0 <- dmvnorm(expression, mean = model$mean0, 
+                     sigma = model$sigma0, log = TRUE)
+  
+  return(loglik1 - loglik0)
+}
+
+subnetwork_models <- lapply(selected_subnetworks, function(genes) {
+  model_distribution(centered_expression_discovery, Y_discovery, genes)
+})
+
+scores_discovery <- vapply(subnetwork_models, function(model) {
+  calculate_ratio(centered_expression_discovery, model)
+}, numeric(nrow(centered_expression_discovery)))
+
+scores_test <- vapply(subnetwork_models,function(model){
+  calculate_ratio(centered_expression_test, model)
+}, numeric(nrow(centered_expression_test)))
+
+logit_model <- glmnet(x = scores_discovery, y = Y_discovery, family = "binomial",
+                      alpha = 0, lambda = lambda_logistic, standardize = TRUE)
+probability_model <- as.numeric(predict(logit_model, newx = scores_test,
+                                        s = lambda_logistic, type = "response"))
+
+reiceiving_operating_curve <- roc(Y_test, probability_model, levels = c(0, 1),
+                                  direction = "<", quiet = TRUE)
+auc_model <- as.numeric(auc(reiceiving_operating_curve))
+
+
+plot(reiceiving_operating_curve, col = "navy",
+     lwd = 3, legacy.axes = TRUE, main = "LASSO Disease-Specific Covariance Model")
+legend("bottomright",legend = paste0("AUC = ", round(auc_model, 3)))
