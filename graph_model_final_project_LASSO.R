@@ -19,7 +19,6 @@ subnetwork_size <- 150
 module_size <- 150
 ridge <- 0.1
 lambda_logistic <- 0.1
-B <- 20
 
 
 
@@ -100,7 +99,7 @@ gene_expression_data <- t(gene_expression)
 
 
 
-data_split <- function(metadata, prop = 0.8) {
+data_split <- function(metadata, proportion) {
   
   family_groups <- split(metadata$asthma, metadata$family_ID)
   
@@ -118,7 +117,7 @@ data_split <- function(metadata, prop = 0.8) {
   
   selected_groups <- unlist(
     lapply(strata, function(ids) {
-      ids[sample.int(length(ids), size = floor(prop * length(ids)))]
+      ids[sample.int(length(ids), size = floor(proportion * length(ids)))]
     }), use.names = FALSE)
   
   idx <- which(metadata$family_ID %in% selected_groups)
@@ -128,7 +127,7 @@ data_split <- function(metadata, prop = 0.8) {
 
 set.seed(67)
 
-discovery_idx <- data_split(metadata, prop = 0.8)
+discovery_idx <- data_split(metadata, 0.8)
 test_idx <- setdiff(seq_len(nrow(metadata)), discovery_idx)
 
 partition <- ifelse(seq_len(nrow(metadata)) %in% discovery_idx,
@@ -177,7 +176,188 @@ centered_expression_test <- centered_expression[test_idx, , drop = FALSE]
 
 
 
+Y_discovery <- Y[discovery_idx]
+Y_test <- Y[test_idx]
 
+design_DE <- model.matrix(~ Y_discovery)
+
+fit_DE <- lmFit(t(centered_expression_discovery), design_DE)
+fit_DE <- eBayes(fit_DE)
+
+results_DE <- topTable(fit_DE, coef = 2, number = Inf,
+                       adjust.method = "BH")
+
+genes_DE <- rownames(results_DE)[results_DE$adj.P.Val < 0.05]
+
+print(genes_DE)
+
+
+
+
+
+
+
+
+
+centered_expression_asthma <- 
+  centered_expression_discovery[Y_discovery == 1, , drop = FALSE]
+centered_expression_control <- 
+  centered_expression_discovery[Y_discovery == 0, , drop = FALSE]
+
+estimate_partial <- function(expression, penalty) {
+  
+  S <- cov(expression)
+  S[!is.finite(S)] <- 0
+  
+  theta <- glasso(S, rho = penalty, penalize.diagonal = FALSE)$wi
+  
+  theta <- -cov2cor(theta)
+  diag(theta) <- 0
+  
+  rownames(theta) <- selected_genes
+  colnames(theta) <- selected_genes
+  
+  theta <- (theta + t(theta)) / 2
+  return(theta)
+}
+
+theta_asthma <- estimate_partial(centered_expression_asthma, lambda)
+theta_control <- estimate_partial(centered_expression_control, lambda)
+
+edges_asthma <- sum(abs(theta_asthma[upper.tri(theta_asthma)]) > 1e-8)
+edges_control <- sum(abs(theta_control[upper.tri(theta_control)]) > 1e-8)
+
+max_edges <- choose(length(selected_genes), 2)
+
+network_summary <- data.frame(Group = c("Asthma", "Control"),
+                              Edges = c(edges_asthma, edges_control),
+                              Density = c(edges_asthma, edges_control) / max_edges)
+
+print(network_summary)
+
+pheatmap(theta_asthma, cluster_rows = FALSE, cluster_cols = FALSE,
+         show_rownames = FALSE, show_colnames = FALSE, main = "LASSO Asthma Network")
+
+pheatmap(theta_control, cluster_rows = FALSE, cluster_cols = FALSE, 
+         show_rownames = FALSE, show_colnames = FALSE, main = "LASSO Control Network")
+
+
+
+
+
+
+
+
+
+edges_asthma <- abs(theta_asthma) > 1e-8
+edges_control <- abs(theta_control) > 1e-8
+
+diag(edges_asthma) <- FALSE
+diag(edges_control) <- FALSE
+
+upper <- upper.tri(edges_asthma, diag = FALSE)
+
+shared_edges <- sum(edges_asthma[upper.tri(edges_asthma, diag = FALSE)] & 
+                      edges_control[upper.tri(edges_asthma, diag = FALSE)])
+asthma_only_edges <- sum(edges_asthma[upper.tri(edges_asthma, diag = FALSE)] & 
+                      !edges_control[upper.tri(edges_asthma, diag = FALSE)])
+control_only_edges <- sum(!edges_asthma[upper.tri(edges_asthma, diag = FALSE)] & 
+                      edges_control[upper.tri(edges_asthma, diag = FALSE)])
+
+edge_comparison <- data.frame(Shared = shared_edges, 
+                    Asthma_only = asthma_only_edges, 
+                    Control_only = control_only_edges)
+
+print(edge_comparison)
+
+
+
+
+
+
+
+
+
+estimate_differential <- function(expression, Y, penalty) {
+  
+  theta_1 <- estimate_partial(expression[Y == 1, , drop = FALSE], penalty)
+  theta_0 <- estimate_partial(expression[Y == 0, , drop = FALSE], penalty)
+  
+  delta <- theta_1 - theta_0
+  
+  delta[abs(delta) <= 1e-8] <- 0
+  diag(delta) <- 0
+  
+  return(delta)
+}
+
+extract_subnetwork <- function(delta, n_hubs, module_size) {
+  
+  differential_degree <- rowSums(abs(delta))
+  differential_degree <- differential_degree[differential_degree > 0]
+  
+  hubs <- head(names(sort(differential_degree, decreasing = TRUE)), n_hubs)
+  
+  modules <- lapply(hubs, function(hubs) {
+    neighbors <- sort(abs(delta[hubs, ]), decreasing = TRUE)
+    neighbors <- neighbors[names(neighbors) != hubs & neighbors > 0]
+    
+    selected <- head(names(neighbors), module_size - 1)
+    c(hubs, selected)
+  })
+  
+  names(modules) <- hubs
+  modules <- modules[lengths(modules) >= 2]
+  
+  return(modules)
+}
+
+delta <- estimate_differential(centered_expression, Y, lambda)
+differential_degree <- rowSums(abs(delta))
+
+subnetworks <- extract_subnetwork(delta, subnetwork_size, module_size)
+
+family_bootstrap <- function(idx) {
+  family_members <- split(idx, metadata$family_ID[idx])
+  sampled_families <- sample.int(length(family_members), 
+                                 size = length(family_members), replace = TRUE)
+  
+  boot_idx <- unlist(family_members[sampled_families], use.names = FALSE) 
+  return(boot_idx)
+}
+
+set.seed(67)
+
+hub_genes <- names(subnetworks)
+hub_gene_selection <- matrix(NA_real_, nrow = B, ncol = length(hub_genes), 
+                    dimnames = list(NULL, hub_genes))
+
+for (b in seq_len(20)) {
+  
+  boot_idx <- family_bootstrap(discovery_idx)
+  
+  if (length(unique(Y[boot_idx])) < 2){next}
+  
+  delta_boot <- estimate_differential(centered_expression[boot_idx, , drop = FALSE],
+                                      Y[boot_idx], lambda)
+  modules_boot <- extract_subnetwork(delta_boot, n_hubs = subnetwork_size,
+                                     module_size = module_size)
+  
+  hub_gene_selection[b, ] <- as.integer(hub_genes %in% names(modules_boot))
+}
+
+
+stable_hubs <- hub_stability[colMeans(hub_gene_selection, na.rm = TRUE) > 0.9]
+
+stable_hub_results <- data.frame(
+  Hub_Gene = names(stable_hubs),
+  Bootstrap_Stability = as.numeric(stable_hubs)
+)
+
+hub_genes_stable <- stable_hub_results$Hub_Gene
+selected_subnetworks <- subnetworks[hub_genes_stable]
+
+print(hub_genes_stable)
 
 
 
