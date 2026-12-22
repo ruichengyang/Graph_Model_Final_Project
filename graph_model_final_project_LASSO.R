@@ -235,13 +235,18 @@ network_summary <- data.frame(Group = c("Asthma", "Control"),
 
 print(network_summary)
 
-pheatmap(theta_asthma, cluster_rows = FALSE, cluster_cols = FALSE,
+heatmap_colors <- colorRampPalette(c("navy", "yellow", "red"))(100)
+
+common_breaks <- seq(min(theta_control), max(theta_control),
+                     length.out = 101)
+
+pheatmap(theta_asthma, color = heatmap_colors, breaks = common_breaks, 
+         cluster_rows = FALSE, cluster_cols = FALSE,
          show_rownames = FALSE, show_colnames = FALSE, main = "LASSO Asthma Network")
 
-pheatmap(theta_control, cluster_rows = FALSE, cluster_cols = FALSE, 
+pheatmap(theta_control, color = heatmap_colors, breaks = common_breaks, 
+         cluster_rows = FALSE, cluster_cols = FALSE, 
          show_rownames = FALSE, show_colnames = FALSE, main = "LASSO Control Network")
-
-
 
 
 
@@ -409,11 +414,11 @@ logit_model <- glmnet(x = scores_discovery, y = Y_discovery, family = "binomial"
 probability_model <- as.numeric(predict(logit_model, newx = scores_test,
                                         s = lambda_logistic, type = "response"))
 
-reiceiving_operating_curve <- roc(Y_test, probability_model, levels = c(0, 1),
+reiceiving_operating_curve_LASSO <- roc(Y_test, probability_model, levels = c(0, 1),
                                   direction = "<", quiet = TRUE)
-auc_model <- as.numeric(auc(reiceiving_operating_curve))
+auc_model_LASSO <- as.numeric(auc(reiceiving_operating_curve_LASSO))
 
 
-plot(reiceiving_operating_curve, col = "navy",
+plot(reiceiving_operating_curve_LASSO, col = "navy",
      lwd = 3, legacy.axes = TRUE, main = "LASSO Disease-Specific Covariance Model")
-legend("bottomright",legend = paste0("AUC = ", round(auc_model, 3)))
+legend("bottomright",legend = paste0("AUC = ", round(auc_model_LASSO, 3)))
