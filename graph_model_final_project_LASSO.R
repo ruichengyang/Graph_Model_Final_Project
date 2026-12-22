@@ -312,7 +312,7 @@ extract_subnetwork <- function(delta, n_hubs, module_size) {
   return(modules)
 }
 
-delta <- estimate_differential(centered_expression, Y, lambda)
+delta <- estimate_differential(centered_expression_discovery, Y_discovery, lambda)
 differential_degree <- rowSums(abs(delta))
 
 subnetworks <- extract_subnetwork(delta, subnetwork_size, module_size)
@@ -346,18 +346,18 @@ for (b in seq_len(20)) {
   hub_gene_selection[b, ] <- as.integer(hub_genes %in% names(modules_boot))
 }
 
-
-stable_hubs <- hub_stability[colMeans(hub_gene_selection, na.rm = TRUE) > 0.9]
+hub_stability <- colMeans(hub_gene_selection, na.rm = TRUE)
+stable_hubs <- hub_stability[hub_stability > 0.9]
 
 stable_hub_results <- data.frame(
   Hub_Gene = names(stable_hubs),
   Bootstrap_Stability = as.numeric(stable_hubs)
 )
 
-hub_genes_stable <- stable_hub_results$Hub_Gene
-selected_subnetworks <- subnetworks[hub_genes_stable]
+hub_genes_stable_LASSO <- stable_hub_results$Hub_Gene
+selected_subnetworks <- subnetworks[hub_genes_stable_LASSO]
 
-print(hub_genes_stable)
+print(hub_genes_stable_LASSO)
 
 
 
